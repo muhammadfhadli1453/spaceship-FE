@@ -1,4 +1,7 @@
-export const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001";
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8001").replace(
+  /\/+$/,
+  ""
+);
 
 export interface KpiData {
   total_orders: number;
@@ -148,14 +151,57 @@ async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> 
 }
 
 export async function loginWithGoogle(idToken: string) {
-  const res = await fetch(`${API_URL}/api/auth/google`, {
+  const endpoint = `${API_URL}/api/auth/google`;
+  // region agent log
+  fetch("http://127.0.0.1:7460/ingest/ba6c38ca-462a-4ccf-872d-b84936809ce5", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "7be331" },
+    body: JSON.stringify({
+      sessionId: "7be331",
+      runId: "google-login",
+      hypothesisId: "A",
+      location: "api.ts:loginWithGoogle:pre",
+      message: "google_login_request",
+      data: { apiUrl: API_URL, endpoint },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // endregion
+
+  const res = await fetch(endpoint, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ id_token: idToken }),
   });
+
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ detail: "Google sign-in failed" }));
-    throw new Error(err.detail || "Google sign-in failed");
+    const err = await res.json().catch(() => ({ detail: res.statusText || "Google sign-in failed" }));
+    const detail =
+      typeof err.detail === "string"
+        ? err.detail
+        : Array.isArray(err.detail)
+          ? err.detail.map((e: { msg?: string }) => e.msg).join(", ")
+          : "Google sign-in failed";
+
+    // region agent log
+    fetch("http://127.0.0.1:7460/ingest/ba6c38ca-462a-4ccf-872d-b84936809ce5", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "7be331" },
+      body: JSON.stringify({
+        sessionId: "7be331",
+        runId: "google-login",
+        hypothesisId: "A",
+        location: "api.ts:loginWithGoogle:error",
+        message: "google_login_failed",
+        data: { apiUrl: API_URL, endpoint, status: res.status, detail },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // endregion
+
+    throw new Error(
+      `${detail} (HTTP ${res.status} → ${API_URL})`
+    );
   }
   const data = await res.json();
   setToken(data.access_token);
